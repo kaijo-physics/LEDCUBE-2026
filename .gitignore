@@ -1,0 +1,14 @@
+.clangd/
+/obj/
+/config.make/
+/bin/*
+!/bin/data/
+/bin/data/log.log
+compile_commands.json
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+sounds/*.mp3
+sounds/*.mp4
+sounds/*.webm
