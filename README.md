@@ -21,7 +21,6 @@
 2. ターミナルを開き、このフォルダに移動して以下のコマンドを実行します。
 
 ```bash
-cd /Users/s12910140/Downloads/物理部/LEDCUBE-2026
 .venv/bin/python main.py
 ```
 
