@@ -41,8 +41,7 @@ def generate_spectrum_matrix(fft_data):
             height = int(fft_data[8 * i + j])
             for k in range(8):
                 if height > k:
-                    # k=0 (底面) がキューブの物理的な底面に合うように (7 - k) を k に変更
-                    matrix[8 * k + i] |= (0b10000000 >> j)
+                    matrix[8 * (7 - k) + i] |= (0b10000000 >> j)
     return matrix
 
 def load_fonts():
@@ -78,7 +77,10 @@ def background_worker(ser, mode_type, audio_data=None, sample_rate=44100):
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             
+            last_send_time = 0
+            
             async def handler(websocket):
+                nonlocal last_send_time
                 global live_status_message
                 live_status_message = "ブラウザと接続しました！音声を送信中..."
                 try:
@@ -90,15 +92,18 @@ def background_worker(ser, mode_type, audio_data=None, sample_rate=44100):
                             bands = np.frombuffer(message, dtype=np.float32)
                             with fft_lock:
                                 for i in range(N_BANDS):
-                                    # HTML側ですでにスムージングとスケーリングを行っているのでそのまま代入
                                     fft_smoothed[i] = bands[i]
                             
-                            matrix = generate_spectrum_matrix(fft_smoothed)
-                            if ser and ser.is_open:
-                                try:
-                                    ser.write(cobs.encode(matrix) + b'\x00')
-                                except serial.SerialTimeoutException:
-                                    pass
+                            current_time = time.time()
+                            # 120Hzディスプレイ等からの過剰送信を防ぐため、最大60FPSに制限
+                            if current_time - last_send_time >= 1.0 / 60.0:
+                                last_send_time = current_time
+                                matrix = generate_spectrum_matrix(fft_smoothed)
+                                if ser and ser.is_open:
+                                    try:
+                                        ser.write(cobs.encode(matrix) + b'\x00')
+                                    except serial.SerialTimeoutException:
+                                        pass
                 except Exception as e:
                     pass
                 finally:

@@ -60,6 +60,7 @@ async function startCapture() {
     source.connect(analyser);
 
     const freqData = new Float32Array(analyser.frequencyBinCount);
+    const smoothedBands = new Float32Array(N_BANDS);
     function sendFFT() {
       analyser.getFloatFrequencyData(freqData);
       const bands = new Float32Array(N_BANDS);
@@ -75,7 +76,16 @@ async function startCapture() {
         if (count > 0) {
           const avg = sum / count;
           const boost = 1.0 + (i / N_BANDS) * 5.0;
-          bands[i] = Math.min(8.0, Math.log10(1.0 + avg * 500.0 * boost) * 8.0);
+          let val = Math.min(8.0, Math.log10(1.0 + avg * 500.0 * boost) * 8.0);
+          
+          // ハードウェア側のスキャンによる「上が光って下が消える」ティアリング現象を防ぐため、
+          // 落下を滑らかにする(Decay)処理を追加
+          if (val > smoothedBands[i]) {
+            smoothedBands[i] = smoothedBands[i] * 0.4 + val * 0.6; // Attack
+          } else {
+            smoothedBands[i] = smoothedBands[i] * 0.8 + val * 0.2; // Decay
+          }
+          bands[i] = smoothedBands[i];
         }
       }
       if (ws && ws.readyState === WebSocket.OPEN) { ws.send(bands.buffer); }
