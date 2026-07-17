@@ -147,16 +147,16 @@ def background_worker(ser, mode_type, audio_data=None, sample_rate=44100):
                         slice_mags = magnitudes[start_bin:end_bin]
                         avg_mag = np.mean(slice_mags) if len(slice_mags) > 0 else 0.0
                         
-                        freq_boost = 1.0 + (i / N_BANDS) * 5.0
-                        # 迫力を出しつつスケーリング
-                        val = np.log10(1.0 + avg_mag * 500.0 * freq_boost) * 6.0
+                        freq_boost = 1.0 + (i / N_BANDS) * 3.0
+                        # 迫力を出しつつ、天井(8.0)に張り付いてチカチカしないよう感度を調整
+                        val = np.log10(1.0 + avg_mag * 150.0 * freq_boost) * 5.0
                         val = min(val, 8.0)
                         
-                        # チカチカを防ぐためのAttack/Decayスムージング
+                        # チカチカを防ぐためのより強力なAttack/Decayスムージング
                         if val > fft_smoothed[i]:
-                            fft_smoothed[i] = fft_smoothed[i] * 0.4 + val * 0.6  # 上がる時は少し素早く
+                            fft_smoothed[i] = fft_smoothed[i] * 0.6 + val * 0.4  # 上がる時は適度な速さで追従
                         else:
-                            fft_smoothed[i] = fft_smoothed[i] * 0.8 + val * 0.2  # 下がる時は滑らかに
+                            fft_smoothed[i] = fft_smoothed[i] * 0.92 + val * 0.08  # 下がる時はゆっくり余韻を残す
                 
                 matrix = generate_spectrum_matrix(fft_smoothed)
                 if ser and ser.is_open:
