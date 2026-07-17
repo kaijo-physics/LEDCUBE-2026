@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>LEDCUBE Audio Capture</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0c0f19; color: #fff; font-family: 'Helvetica Neue', sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; }
+  h1 { font-size: 2em; margin-bottom: 10px; }
+  p.sub { color: #888; margin-bottom: 30px; font-size: 0.95em; }
+  #status { color: #6f6; font-size: 1.1em; margin: 20px 0; min-height: 1.5em; }
+  #status.error { color: #f66; }
+  button { background: #333; color: #fff; border: none; padding: 18px 50px; font-size: 1.2em; border-radius: 12px; cursor: pointer; transition: background 0.2s; }
+  button:hover { background: #555; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  canvas { margin-top: 30px; border-radius: 8px; background: #181c2a; }
+  .hint { color: #666; font-size: 0.85em; margin-top: 15px; max-width: 600px; text-align: center; line-height: 1.6; }
+</style>
+</head>
+<body>
+  <h1>🎵 LEDCUBE Audio Capture</h1>
+  <p class="sub">Chromeタブの音声を直接キャプチャしてLEDキューブに送信します</p>
+  <button id="startBtn" onclick="startCapture()">音声キャプチャ開始</button>
+  <div id="status"></div>
+  <canvas id="visualizer" width="800" height="200"></canvas>
+  <p class="hint">※「開始」を押すと共有ダイアログが表示されます。<br>「Chromeタブ」を選び、音楽を流しているタブ（YouTubeなど）を選択してください。<br>「タブの音声も共有」にチェックを入れてください。</p>
+<script>
+const N_BANDS = 80;
+let ws = null; let analyser = null; let animId = null;
+
+function setStatus(msg, isError) {
+  const el = document.getElementById('status');
+  el.textContent = msg; el.className = isError ? 'error' : '';
+}
+
+function connectWebSocket() {
+  return new Promise((resolve, reject) => {
+    ws = new WebSocket('ws://127.0.0.1:8765');
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => { setStatus('WebSocket接続完了'); resolve(); };
+    ws.onerror = (e) => { setStatus('WebSocket接続エラー - main.pyが起動していることを確認してください', true); reject(e); };
+    ws.onclose = () => { setStatus('WebSocket切断', true); };
+  });
+}
+
+async function startCapture() {
+  const btn = document.getElementById('startBtn');
+  btn.disabled = true;
+  try {
+    await connectWebSocket();
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true, preferCurrentTab: false });
+    const audioTracks = stream.getAudioTracks();
+    if (audioTracks.length === 0) { setStatus('音声トラックが取得できませんでした。「タブの音声も共有」にチェックを入れてください。', true); btn.disabled = false; return; }
+    setStatus(`キャプチャ中: ${audioTracks[0].label}`);
+    stream.getVideoTracks().forEach(t => t.stop());
+
+    const audioCtx = new AudioContext({ sampleRate: 48000 });
+    const source = audioCtx.createMediaStreamSource(new MediaStream(audioTracks));
+    analyser = audioCtx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0.8;
+    source.connect(analyser);
+
+    const freqData = new Float32Array(analyser.frequencyBinCount);
+    function sendFFT() {
+      analyser.getFloatFrequencyData(freqData);
+      const bands = new Float32Array(N_BANDS);
+      const binCount = analyser.frequencyBinCount;
+      for (let i = 0; i < N_BANDS; i++) {
+        const startBin = Math.floor(Math.pow(i / N_BANDS, 1.5) * binCount * 0.5);
+        const endBin = Math.floor(Math.pow((i + 1) / N_BANDS, 1.5) * binCount * 0.5);
+        let sum = 0; let count = 0;
+        for (let j = startBin; j <= endBin && j < binCount; j++) {
+          const db = freqData[j]; const linear = Math.pow(10, db / 20);
+          sum += linear; count++;
+        }
+        if (count > 0) {
+          const avg = sum / count;
+          const boost = 1.0 + (i / N_BANDS) * 5.0;
+          bands[i] = Math.min(8.0, Math.log10(1.0 + avg * 500.0 * boost) * 8.0);
+        }
+      }
+      if (ws && ws.readyState === WebSocket.OPEN) { ws.send(bands.buffer); }
+      drawVisualizer(bands);
+      animId = requestAnimationFrame(sendFFT);
+    }
+    sendFFT();
+    setStatus('✅ 音声キャプチャ中 - LEDキューブにデータを送信しています');
+    audioTracks[0].onended = () => { setStatus('キャプチャが終了しました', true); cancelAnimationFrame(animId); btn.disabled = false; };
+  } catch (err) { setStatus(`エラー: ${err.message}`, true); btn.disabled = false; }
+}
+
+function drawVisualizer(bands) {
+  const canvas = document.getElementById('visualizer');
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width; const h = canvas.height;
+  ctx.fillStyle = '#181c2a'; ctx.fillRect(0, 0, w, h);
+  const barW = (w / N_BANDS) * 0.75; const gap = (w / N_BANDS) * 0.25;
+  for (let i = 0; i < N_BANDS; i++) {
+    const barH = (bands[i] / 8.0) * h; const x = i * (barW + gap); const y = h - barH;
+    ctx.fillStyle = `hsl(${220 + i * 2}, 70%, ${60 + bands[i] * 5}%)`;
+    ctx.fillRect(x, y, barW, barH);
+  }
+}
+</script>
+</body>
+</html>
