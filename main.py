@@ -120,40 +120,6 @@ def background_worker(ser, mode_type, audio_data=None, sample_rate=44100):
                 print(f"WebSocket Server Error: {e}")
                 
         run_server()
-            
-    else:
-        # Playlist mode
-        window = np.hanning(FFT_SIZE)
-        while app_running:
-            if is_dragging_seek_global:
-                time.sleep(0.01)
-                continue
-                
-            current_idx = int(current_time_sec_global * sample_rate)
-            if current_idx >= FFT_SIZE and current_idx < len(audio_data):
-                fft_chunk = audio_data[current_idx - FFT_SIZE:current_idx]
-                fft_result = np.fft.rfft(fft_chunk * window)
-                magnitudes = np.abs(fft_result) / FFT_SIZE
-                
-                with fft_lock:
-                    for i in range(min(N_BANDS, len(magnitudes))):
-                        freq_boost = 1.0 + (i / N_BANDS) * 5.0
-                        val = np.log10(1.0 + magnitudes[i] * 500.0 * freq_boost) * 4.0
-                        val = min(val, 8.0)
-                        fft_smoothed[i] *= 0.8
-                        if fft_smoothed[i] < val:
-                            fft_smoothed[i] = val
-                
-                matrix = generate_spectrum_matrix(fft_smoothed)
-                if ser and ser.is_open:
-                    try:
-                        ser.write(cobs.encode(matrix) + b'\x00')
-                    except serial.SerialTimeoutException:
-                        pass
-            
-            time.sleep(1.0 / 60.0) # ~60 Hz processing
-
-
 def show_startup_menu(screen, title_font, ui_font, hint_font):
     bg_color = (12, 15, 25)
     width, height = screen.get_size()
@@ -314,6 +280,7 @@ def main():
             print("No audio/video files found in 'sounds' directory. Please add some!")
             app_running = False
             pygame.quit()
+            if ser: ser.close()
             return
             
         playlist_index = 0
@@ -323,11 +290,14 @@ def main():
             current_file = playlist[playlist_index]
             song_name = os.path.basename(current_file)
             
+            # UI: Show Loading Screen
             screen.fill(bg_color)
             loading_text = title_font.render(f"Loading: {song_name}...", True, (150, 150, 150))
             screen.blit(loading_text, (100, height // 2 - 50))
             pygame.display.flip()
             
+            print(f"Loading {current_file}...")
+
             try:
                 audio_segment = AudioSegment.from_file(current_file)
             except Exception as e:
@@ -350,37 +320,38 @@ def main():
             
             total_duration_sec = len(audio_data) / sample_rate
             
+            # Start playback at 0.0 seconds
             start_offset_sec = 0.0
             pygame.mixer.music.play(0, start_offset_sec)
             playback_start_ticks = pygame.time.get_ticks()
 
-            with fft_lock:
-                fft_smoothed.fill(0)
+            window = np.hanning(FFT_SIZE)
+            time.sleep(0.1)
+
+            local_fft_smoothed = np.zeros(N_BANDS)
             
-            # Start background thread for this song
-            thread = threading.Thread(target=background_worker, args=(ser, 'playlist', audio_data, sample_rate))
-            thread.daemon = True
-            thread.start()
-            
+            # State variables for UI controls
             skip_song = False
             dropdown_open = False
             target_song_index = None
-            is_dragging_seek_global = False
+            is_dragging_seek = False
             dropdown_scroll_y = 0
 
             while app_running and (pygame.mixer.music.get_busy() or not skip_song):
-                if not pygame.mixer.music.get_busy() and not is_dragging_seek_global:
-                    break 
+                if not pygame.mixer.music.get_busy():
+                    break # Natural end of song
 
                 cur_width, cur_height = screen.get_size()
                 mouse_x, mouse_y = pygame.mouse.get_pos()
                 mouse_clicked = False
                 
+                # Dynamic UI sizing
                 seek_bar_width = cur_width - 200
                 seek_bar_x = 100
                 seek_bar_y = cur_height - 150
                 seek_bar_height = 16
                 dropdown_rect = pygame.Rect(100, 100, min(800, cur_width - 200), 80)
+                
                 seek_rect = pygame.Rect(seek_bar_x, seek_bar_y - 30, seek_bar_width, 80)
                 
                 for event in pygame.event.get():
@@ -390,11 +361,11 @@ def main():
                         if event.button == 1:
                             mouse_clicked = True
                             if seek_rect.collidepoint(mouse_x, mouse_y) and not dropdown_open:
-                                is_dragging_seek_global = True
+                                is_dragging_seek = True
                     elif event.type == pygame.MOUSEBUTTONUP:
                         if event.button == 1:
-                            if is_dragging_seek_global:
-                                is_dragging_seek_global = False
+                            if is_dragging_seek:
+                                is_dragging_seek = False
                                 click_ratio = max(0.0, min(1.0, (mouse_x - seek_bar_x) / seek_bar_width))
                                 start_offset_sec = total_duration_sec * click_ratio
                                 pygame.mixer.music.play(0, start_offset_sec)
@@ -409,16 +380,17 @@ def main():
                 if not app_running or skip_song:
                     break
                     
-                dropdown_rect = pygame.Rect(100, 100, min(800, cur_width - 200), 80)
                 item_height = 80
                 max_dropdown_height = cur_height - 300
                 total_list_height = item_height * len(playlist)
                 list_rect_height = min(max_dropdown_height, total_list_height)
                 list_rect = pygame.Rect(100, 190, min(800, cur_width - 200), list_rect_height)
                 
+                # Clamp scroll
                 max_scroll = max(0, total_list_height - list_rect_height)
                 dropdown_scroll_y = max(0, min(dropdown_scroll_y, max_scroll))
                 
+                # 1. Dropdown Interaction Logic
                 if dropdown_open:
                     if mouse_clicked:
                         if list_rect.collidepoint(mouse_x, mouse_y):
@@ -442,19 +414,45 @@ def main():
                 
                 screen.fill(bg_color)
                 
-                if is_dragging_seek_global:
+                # 3. Audio Timing and Synchronized FFT indexing
+                if is_dragging_seek:
                     click_ratio = max(0.0, min(1.0, (mouse_x - seek_bar_x) / seek_bar_width))
-                    current_time_sec_global = total_duration_sec * click_ratio
+                    current_time_sec = total_duration_sec * click_ratio
                 else:
                     elapsed_time_sec = (pygame.time.get_ticks() - playback_start_ticks) / 1000.0
-                    current_time_sec_global = start_offset_sec + elapsed_time_sec
+                    current_time_sec = start_offset_sec + elapsed_time_sec
                     
-                if current_time_sec_global >= total_duration_sec and not is_dragging_seek_global:
+                if current_time_sec >= total_duration_sec and not is_dragging_seek:
                     break
-
-                with fft_lock:
-                    local_fft = np.copy(fft_smoothed)
                     
+                current_idx = int(current_time_sec * sample_rate)
+                
+                # 4. FFT Processing
+                if current_idx >= FFT_SIZE and current_idx < len(audio_data):
+                    fft_chunk = audio_data[current_idx - FFT_SIZE:current_idx]
+                    fft_result = np.fft.rfft(fft_chunk * window)
+                    magnitudes = np.abs(fft_result) / FFT_SIZE
+                    
+                    for i in range(min(N_BANDS, len(magnitudes))):
+                        freq_boost = 1.0 + (i / N_BANDS) * 5.0
+                        val = np.log10(1.0 + magnitudes[i] * 500.0 * freq_boost) * 4.0
+                        val = min(val, 8.0)
+                        
+                        local_fft_smoothed[i] *= 0.8
+                        if local_fft_smoothed[i] < val:
+                            local_fft_smoothed[i] = val
+
+                # 5. Serial Update
+                matrix = generate_spectrum_matrix(local_fft_smoothed)
+                if ser and ser.is_open:
+                    try:
+                        ser.write(cobs.encode(matrix) + b'\x00')
+                    except serial.SerialTimeoutException:
+                        pass
+                    except Exception as e:
+                        pass
+
+                # 6. Draw UI Elements
                 available_width = cur_width * 0.9
                 bar_total_area = available_width / N_BANDS
                 bar_width = max(2, int(bar_total_area * 0.75))
@@ -465,7 +463,7 @@ def main():
                 graph_x = (cur_width - graph_width) // 2
                 
                 for i in range(N_BANDS):
-                    val = local_fft[i]
+                    val = local_fft_smoothed[i]
                     if val > 0.05:
                         bar_height = max(int(val * (max_bar_height / 8)), 4)
                         bar_height = min(bar_height, max_bar_height)
@@ -474,10 +472,12 @@ def main():
                         rect_y = seek_bar_y - 80 - bar_height
                         pygame.draw.rect(screen, (240, 240, 245), (rect_x, rect_y, bar_width, bar_height))
                         
+                # Render Seek Bar
                 pygame.draw.rect(screen, (80, 80, 90), (seek_bar_x, seek_bar_y, seek_bar_width, seek_bar_height), border_radius=8)
-                progress_width = seek_bar_width * (current_time_sec_global / total_duration_sec) if total_duration_sec > 0 else 0
+                progress_width = seek_bar_width * (current_time_sec / total_duration_sec) if total_duration_sec > 0 else 0
                 pygame.draw.rect(screen, (200, 200, 210), (seek_bar_x, seek_bar_y, progress_width, seek_bar_height), border_radius=8)
                 
+                # Render Playhead
                 playhead_x = seek_bar_x + progress_width
                 pygame.draw.circle(screen, (255, 255, 255), (int(playhead_x), seek_bar_y + seek_bar_height // 2), 20)
                 
@@ -486,7 +486,7 @@ def main():
                     s = int(sec) % 60
                     return f"{m}:{s:02d}"
                 
-                time_text = hint_font.render(f"{format_time(current_time_sec_global)} / {format_time(total_duration_sec)}", True, (150, 150, 160))
+                time_text = hint_font.render(f"{format_time(current_time_sec)} / {format_time(total_duration_sec)}", True, (150, 150, 160))
                 screen.blit(time_text, (seek_bar_x, seek_bar_y + 40))
                 
                 if not dropdown_open:
@@ -501,18 +501,15 @@ def main():
                 
                 if dropdown_open:
                     pygame.draw.rect(screen, (50, 55, 70), list_rect, border_radius=12)
-                    
                     original_clip = screen.get_clip()
                     screen.set_clip(list_rect)
                     
                     for i, file_path in enumerate(playlist):
                         y_pos = list_rect.y + i * item_height - dropdown_scroll_y
-                        
                         if y_pos + item_height < list_rect.y or y_pos > list_rect.y + list_rect.height:
                             continue
                             
                         item_rect = pygame.Rect(list_rect.x, y_pos, list_rect.width, item_height)
-                        
                         if item_rect.collidepoint(mouse_x, mouse_y):
                             pygame.draw.rect(screen, (70, 75, 90), item_rect, border_radius=12)
                             
@@ -520,13 +517,10 @@ def main():
                         display_name = os.path.splitext(name)[0]
                         color = (255, 255, 255) if i != playlist_index else (100, 200, 255)
                         text_surf = ui_font.render(display_name, True, color)
-                        
                         text_w, text_h = text_surf.get_size()
                         max_text_width = list_rect.width - 60
-                        
                         text_x = item_rect.x + 30
                         text_y = item_rect.y + (item_height - text_h) // 2
-                        
                         screen.blit(text_surf, (text_x, text_y), pygame.Rect(0, 0, max_text_width, text_h))
                     
                     screen.set_clip(original_clip)
