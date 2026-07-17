@@ -30,17 +30,8 @@ def main():
     current_matrix = bytearray([0x00] * 64)
     running = True
 
-    def send_loop():
-        while running:
-            if ser and ser.is_open:
-                try:
-                    ser.write(cobs.encode(current_matrix) + b'\x00')
-                except:
-                    pass
-            time.sleep(0.05)
-
-    sender = threading.Thread(target=send_loop, daemon=True)
-    sender.start()
+    # バックグラウンドでの連続送信を廃止（通信の衝突によるチカチカを防ぐため）
+    # 代わりに、コマンド入力時に確実に行き渡るよう数回だけ送信します。
 
     print("\n==================================================")
     print("使い方: X Y Z の座標を入力してください (0〜7)")
@@ -83,6 +74,14 @@ def main():
                 
                 if count > 0:
                     print(f"[{cmd}] の条件で {count} 個のLEDを点灯させました。")
+                    # シリアル通信の競合を防ぐため、コマンド入力時に数回だけ送信する
+                    if ser and ser.is_open:
+                        for _ in range(5):
+                            try:
+                                ser.write(cobs.encode(current_matrix) + b'\x00')
+                            except:
+                                pass
+                            time.sleep(0.05)
                 else:
                     print("指定された座標が範囲外(0〜7)です。")
             except ValueError:
