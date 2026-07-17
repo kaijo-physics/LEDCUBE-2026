@@ -41,7 +41,8 @@ def generate_spectrum_matrix(fft_data):
             height = int(fft_data[8 * i + j])
             for k in range(8):
                 if height > k:
-                    matrix[8 * (7 - k) + i] |= (0b10000000 >> j)
+                    # k=0 (底面) がキューブの物理的な底面に合うように (7 - k) を k に変更
+                    matrix[8 * k + i] |= (0b10000000 >> j)
     return matrix
 
 def load_fonts():
