@@ -135,14 +135,28 @@ def background_worker(ser, mode_type, audio_data=None, sample_rate=44100):
                 fft_result = np.fft.rfft(fft_chunk * window)
                 magnitudes = np.abs(fft_result) / FFT_SIZE
                 
+                bin_count = len(magnitudes)
                 with fft_lock:
-                    for i in range(min(N_BANDS, len(magnitudes))):
+                    for i in range(N_BANDS):
+                        start_bin = int((i / N_BANDS)**1.5 * bin_count * 0.5)
+                        end_bin = int(((i + 1) / N_BANDS)**1.5 * bin_count * 0.5)
+                        if start_bin == end_bin:
+                            end_bin = start_bin + 1
+                            
+                        # 安全にスライスから平均を取得
+                        slice_mags = magnitudes[start_bin:end_bin]
+                        avg_mag = np.mean(slice_mags) if len(slice_mags) > 0 else 0.0
+                        
                         freq_boost = 1.0 + (i / N_BANDS) * 5.0
-                        val = np.log10(1.0 + magnitudes[i] * 500.0 * freq_boost) * 4.0
+                        # 迫力を出しつつスケーリング
+                        val = np.log10(1.0 + avg_mag * 500.0 * freq_boost) * 6.0
                         val = min(val, 8.0)
-                        fft_smoothed[i] *= 0.8
-                        if fft_smoothed[i] < val:
-                            fft_smoothed[i] = val
+                        
+                        # チカチカを防ぐためのAttack/Decayスムージング
+                        if val > fft_smoothed[i]:
+                            fft_smoothed[i] = fft_smoothed[i] * 0.4 + val * 0.6  # 上がる時は少し素早く
+                        else:
+                            fft_smoothed[i] = fft_smoothed[i] * 0.8 + val * 0.2  # 下がる時は滑らかに
                 
                 matrix = generate_spectrum_matrix(fft_smoothed)
                 if ser and ser.is_open:
