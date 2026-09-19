@@ -9,12 +9,18 @@ def main():
     # 1. Connect to Serial Port
     ports = serial.tools.list_ports.comports()
     arduino_port = None
+    candidates = []
     for port in ports:
         desc = port.description.lower()
         dev = port.device.lower()
-        if 'usb' in dev or 'usb' in desc or 'stlink' in desc or 'arduino' in desc:
-            arduino_port = port.device
+        if any(k in dev or k in desc for k in ('usb', 'stlink', 'arduino', 'ch340', 'ftdi', 'cp210', 'uart')):
+            candidates.append(port.device)
+    for p in candidates:
+        if 'cu.' in p:
+            arduino_port = p
             break
+    if not arduino_port and candidates:
+        arduino_port = candidates[0]
 
     if not arduino_port:
         print("No serial device found. Please connect the LED cube via USB.")

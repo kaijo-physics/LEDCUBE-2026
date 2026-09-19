@@ -2,114 +2,681 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>LEDCUBE Audio Capture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { background: #0c0f19; color: #fff; font-family: 'Helvetica Neue', sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; }
-  h1 { font-size: 2em; margin-bottom: 10px; }
-  p.sub { color: #888; margin-bottom: 30px; font-size: 0.95em; }
-  #status { color: #6f6; font-size: 1.1em; margin: 20px 0; min-height: 1.5em; }
-  #status.error { color: #f66; }
-  button { background: #333; color: #fff; border: none; padding: 18px 50px; font-size: 1.2em; border-radius: 12px; cursor: pointer; transition: background 0.2s; }
-  button:hover { background: #555; }
-  button:disabled { opacity: 0.4; cursor: not-allowed; }
-  canvas { margin-top: 30px; border-radius: 8px; background: #181c2a; }
-  .hint { color: #666; font-size: 0.85em; margin-top: 15px; max-width: 600px; text-align: center; line-height: 1.6; }
+  body {
+    background: radial-gradient(circle at top, #141828, #0a0c14);
+    color: #f0f2f8;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 24px;
+  }
+  .card {
+    background: rgba(26, 32, 53, 0.85);
+    backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 20px;
+    padding: 30px 36px;
+    max-width: 800px;
+    width: 100%;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    text-align: center;
+  }
+  h1 {
+    font-size: 2.1rem;
+    font-weight: 700;
+    margin-bottom: 6px;
+    background: linear-gradient(135deg, #60a5fa, #c084fc);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  p.sub {
+    color: #94a3b8;
+    font-size: 0.95rem;
+    margin-bottom: 18px;
+  }
+  .status-row {
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    margin-bottom: 18px;
+    flex-wrap: wrap;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #64748b;
+  }
+  .dot.active { background: #22c55e; box-shadow: 0 0 10px #22c55e; }
+  .dot.error { background: #ef4444; box-shadow: 0 0 10px #ef4444; }
+
+  .btn-group {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+  button {
+    font-family: inherit;
+    font-size: 1rem;
+    font-weight: 600;
+    padding: 13px 24px;
+    border-radius: 12px;
+    border: none;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .btn-primary {
+    background: linear-gradient(135deg, #3b82f6, #2563eb);
+    color: #fff;
+    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.4);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: linear-gradient(135deg, #60a5fa, #3b82f6);
+    transform: translateY(-2px);
+  }
+  .btn-secondary {
+    background: rgba(255, 255, 255, 0.08);
+    color: #e2e8f0;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.15);
+    transform: translateY(-2px);
+  }
+  .btn-test {
+    background: rgba(168, 85, 247, 0.2);
+    color: #d8b4fe;
+    border: 1px solid rgba(168, 85, 247, 0.4);
+  }
+  .btn-test:hover:not(:disabled) {
+    background: rgba(168, 85, 247, 0.35);
+    transform: translateY(-2px);
+  }
+  .btn-stop {
+    background: #dc2626;
+    color: white;
+  }
+  .btn-stop:hover:not(:disabled) {
+    background: #ef4444;
+  }
+  button:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    transform: none !important;
+  }
+
+  .controls-panel {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 12px 20px;
+    margin-bottom: 14px;
+    gap: 16px;
+  }
+  .slider-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+  }
+  .slider-group label {
+    font-size: 0.88rem;
+    color: #cbd5e1;
+    white-space: nowrap;
+  }
+  .slider-group input[type=range] {
+    flex: 1;
+    cursor: pointer;
+    accent-color: #60a5fa;
+  }
+  .gain-val {
+    font-weight: 700;
+    color: #60a5fa;
+    width: 44px;
+    text-align: right;
+    font-size: 0.95rem;
+  }
+  .meter-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+  }
+  .meter-group label {
+    font-size: 0.88rem;
+    color: #cbd5e1;
+    white-space: nowrap;
+  }
+  .meter-bar-bg {
+    flex: 1;
+    height: 14px;
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 7px;
+    overflow: hidden;
+  }
+  .meter-bar-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #22c55e, #eab308 70%, #ef4444 95%);
+    transition: width 0.05s ease;
+  }
+
+  #info-box {
+    margin: 10px 0;
+    padding: 12px 16px;
+    border-radius: 10px;
+    font-size: 0.92rem;
+    background: rgba(15, 23, 42, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  canvas {
+    width: 100%;
+    height: 160px;
+    border-radius: 12px;
+    background: #0d121f;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    margin-top: 8px;
+  }
+
+  .instructions {
+    margin-top: 18px;
+    text-align: left;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 14px 18px;
+  }
+  .instructions h3 {
+    font-size: 0.92rem;
+    margin-bottom: 6px;
+    color: #cbd5e1;
+  }
+  .instructions ol {
+    padding-left: 20px;
+    color: #94a3b8;
+    font-size: 0.85rem;
+    line-height: 1.6;
+  }
+  .highlight {
+    color: #f59e0b;
+    font-weight: 600;
+  }
 </style>
 </head>
 <body>
+
+<div class="card">
   <h1>🎵 LEDCUBE Audio Capture</h1>
-  <p class="sub">Chromeタブの音声を直接キャプチャしてLEDキューブに送信します</p>
-  <button id="startBtn" onclick="startCapture()">音声キャプチャ開始</button>
-  <div id="status"></div>
+  <p class="sub">ブラウザ音声をリアルタイムで 8×8×8 LEDキューブへ送信</p>
+
+  <div class="status-row">
+    <div class="badge">
+      <div id="ws-dot" class="dot"></div>
+      <span id="ws-status">LEDCUBE 接続中...</span>
+    </div>
+    <div class="badge">
+      <span>バックグラウンド常時送信: </span>
+      <span style="color: #22c55e; margin-left: 4px;">有効 (AudioThread)</span>
+    </div>
+    <div class="badge">
+      <span>LED 送信: </span>
+      <span id="send-fps" style="color: #60a5fa; margin-left: 4px;">0 FPS</span>
+    </div>
+  </div>
+
+  <div class="btn-group">
+    <button id="btnTab" class="btn-primary" onclick="startTabCapture()">
+      <span>🖥️</span> タブ音声をキャプチャ (YouTube等)
+    </button>
+    <button id="btnMic" class="btn-secondary" onclick="startMicCapture()">
+      <span>🎤</span> マイク音声
+    </button>
+    <button id="btnTest" class="btn-test" onclick="toggleTestTone()">
+      <span>🎵</span> テスト信号送信
+    </button>
+    <button id="btnStop" class="btn-stop" onclick="stopCapture()" style="display: none;">
+      <span>⏹️</span> 停止
+    </button>
+  </div>
+
+  <div class="controls-panel">
+    <div class="slider-group">
+      <label for="gainSlider">感度 (ゲイン):</label>
+      <input type="range" id="gainSlider" min="0.5" max="5.0" step="0.1" value="2.5" oninput="updateGain(this.value)">
+      <span id="gainVal" class="gain-val">2.5x</span>
+    </div>
+    <div class="meter-group">
+      <label>入力音量:</label>
+      <div class="meter-bar-bg">
+        <div id="meterFill" class="meter-bar-fill"></div>
+      </div>
+      <span id="meterText" style="font-size: 0.85rem; width: 36px; text-align: right; color: #94a3b8;">0%</span>
+    </div>
+  </div>
+
+  <div id="info-box">上の「タブ音声をキャプチャ」を押してください</div>
+
   <canvas id="visualizer" width="800" height="200"></canvas>
-  <p class="hint">※「開始」を押すと共有ダイアログが表示されます。<br>「Chromeタブ」を選び、音楽を流しているタブ（YouTubeなど）を選択してください。<br>「タブの音声も共有」にチェックを入れてください。</p>
+
+  <div class="instructions">
+    <h3>💡 他のタブ・他アプリに切り替えても止まらない仕様</h3>
+    <ol>
+      <li><strong>「タブ音声をキャプチャ」</strong> を押し、「Chromeのタブ」から YouTube などを選んで「タブの音声も共有」をONにします。</li>
+      <li>キャプチャが開始されたら、<strong>YouTube のタブに戻ったり、他のアプリ（VSCode等）に切り替えても、音声が流れている限り LEDCUBE は光り続けます！</strong></li>
+      <li>光り方が弱い・強い場合は、上部の <span class="highlight">「感度 (ゲイン)」スライダー</span> を調整してください。</li>
+    </ol>
+  </div>
+</div>
+
 <script>
 const N_BANDS = 80;
-let ws = null; let analyser = null; let animId = null;
+let ws = null;
+let audioCtx = null;
+let analyser = null;
+let scriptProcessor = null;
+let dummyGain = null;
+let currentStream = null;
+let animId = null;
+let gain = 2.5;
 
-function setStatus(msg, isError) {
-  const el = document.getElementById('status');
-  el.textContent = msg; el.className = isError ? 'error' : '';
+let latestBands = new Float32Array(N_BANDS);
+let framesSent = 0;
+let lastFpsTime = performance.now();
+
+// バックグラウンドでも停止しない Worker タイマー (テスト信号用)
+let timerWorker = null;
+try {
+  const workerBlob = new Blob([`
+    let timerId = null;
+    self.onmessage = function(e) {
+      if (e.data.action === 'start') {
+        clearInterval(timerId);
+        timerId = setInterval(() => self.postMessage('tick'), e.data.interval || 25);
+      } else if (e.data.action === 'stop') {
+        clearInterval(timerId);
+      }
+    };
+  `], { type: 'application/javascript' });
+  timerWorker = new Worker(URL.createObjectURL(workerBlob));
+} catch(e) {
+  console.warn('Worker timer fallback to setInterval', e);
+}
+
+const wsDot = document.getElementById('ws-dot');
+const wsStatus = document.getElementById('ws-status');
+const sendFpsText = document.getElementById('send-fps');
+const infoBox = document.getElementById('info-box');
+const btnTab = document.getElementById('btnTab');
+const btnMic = document.getElementById('btnMic');
+const btnTest = document.getElementById('btnTest');
+const btnStop = document.getElementById('btnStop');
+const meterFill = document.getElementById('meterFill');
+const meterText = document.getElementById('meterText');
+
+function updateGain(val) {
+  gain = parseFloat(val);
+  document.getElementById('gainVal').textContent = gain.toFixed(1) + 'x';
+}
+
+function ensureAudioContext() {
+  if (!audioCtx) {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AudioContextClass();
+  }
+  if (audioCtx.state === 'suspended') {
+    audioCtx.resume();
+  }
+  return audioCtx;
 }
 
 function connectWebSocket() {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      resolve(true);
+      return;
+    }
     ws = new WebSocket('ws://127.0.0.1:8765');
     ws.binaryType = 'arraybuffer';
-    ws.onopen = () => { setStatus('WebSocket接続完了'); resolve(); };
-    ws.onerror = (e) => { setStatus('WebSocket接続エラー - main.pyが起動していることを確認してください', true); reject(e); };
-    ws.onclose = () => { setStatus('WebSocket切断', true); };
+
+    ws.onopen = () => {
+      wsDot.className = 'dot active';
+      wsStatus.textContent = 'LEDCUBE 接続完了';
+      resolve(true);
+    };
+
+    ws.onerror = () => {
+      wsDot.className = 'dot error';
+      wsStatus.textContent = '接続エラー (main.py 未起動)';
+      resolve(false);
+    };
+
+    ws.onclose = () => {
+      wsDot.className = 'dot';
+      wsStatus.textContent = '切断 (再接続待機中)';
+      setTimeout(connectWebSocket, 2000);
+    };
   });
 }
 
-async function startCapture() {
-  const btn = document.getElementById('startBtn');
-  btn.disabled = true;
+connectWebSocket();
+
+function setUIActive(isCapturing) {
+  btnTab.disabled = isCapturing;
+  btnMic.disabled = isCapturing;
+  btnTest.disabled = isCapturing;
+  btnStop.style.display = isCapturing ? 'inline-flex' : 'none';
+  if (!isCapturing) {
+    meterFill.style.width = '0%';
+    meterText.textContent = '0%';
+  }
+}
+
+async function startTabCapture() {
+  const ctx = ensureAudioContext();
+  const isWsConnected = await connectWebSocket();
+  if (!isWsConnected) {
+    infoBox.innerHTML = '<span style="color:#ef4444;">⚠️ main.py と接続できませんでした。</span>';
+    return;
+  }
+
   try {
-    await connectWebSocket();
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true, preferCurrentTab: false });
+    infoBox.textContent = '共有ダイアログで「Chromeのタブ」を選び、「タブの音声も共有」をONにしてください...';
+    
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: true,
+      preferCurrentTab: false
+    });
+
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+
     const audioTracks = stream.getAudioTracks();
-    if (audioTracks.length === 0) { setStatus('音声トラックが取得できませんでした。「タブの音声も共有」にチェックを入れてください。', true); btn.disabled = false; return; }
-    setStatus(`キャプチャ中: ${audioTracks[0].label}`);
-    stream.getVideoTracks().forEach(t => t.stop());
+    if (audioTracks.length === 0) {
+      stream.getTracks().forEach(t => t.stop());
+      infoBox.innerHTML = '<span style="color:#ef4444; font-weight: bold;">⚠️ 音声トラックが取得できませんでした！ダイアログ左下の「タブの音声も共有」にチェックを入れてください。</span>';
+      return;
+    }
 
-    const audioCtx = new AudioContext({ sampleRate: 48000 });
-    const source = audioCtx.createMediaStreamSource(new MediaStream(audioTracks));
-    analyser = audioCtx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0.8;
-    source.connect(analyser);
+    setupAudioPipeline(stream, `タブ音声: ${audioTracks[0].label || '共有中'}`);
+  } catch (err) {
+    infoBox.innerHTML = `<span style="color:#ef4444;">キャンセルまたはエラー: ${err.message}</span>`;
+    setUIActive(false);
+  }
+}
 
-    const freqData = new Float32Array(analyser.frequencyBinCount);
-    const smoothedBands = new Float32Array(N_BANDS);
-    function sendFFT() {
-      analyser.getFloatFrequencyData(freqData);
+async function startMicCapture() {
+  const ctx = ensureAudioContext();
+  const isWsConnected = await connectWebSocket();
+  if (!isWsConnected) {
+    infoBox.innerHTML = '<span style="color:#ef4444;">⚠️ main.py と接続できませんでした。</span>';
+    return;
+  }
+
+  try {
+    infoBox.textContent = 'マイクへのアクセスを許可してください...';
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (ctx.state === 'suspended') await ctx.resume();
+    setupAudioPipeline(stream, 'マイク入力');
+  } catch (err) {
+    infoBox.innerHTML = `<span style="color:#ef4444;">マイクの取得に失敗: ${err.message}</span>`;
+    setUIActive(false);
+  }
+}
+
+function setupAudioPipeline(stream, label) {
+  stopCapture();
+  currentStream = stream;
+  setUIActive(true);
+  infoBox.innerHTML = `<span style="color:#22c55e; font-weight: bold;">✅ ${label} - バックグラウンド常時送信中！</span>`;
+
+  stream.getTracks().forEach(track => {
+    track.onended = () => {
+      stopCapture();
+      infoBox.textContent = 'キャプチャが停止されました';
+    };
+  });
+
+  const ctx = ensureAudioContext();
+  const source = ctx.createMediaStreamSource(stream);
+
+  analyser = ctx.createAnalyser();
+  analyser.fftSize = 512;
+  analyser.smoothingTimeConstant = 0.7;
+
+  // 【最重要】タブがバックグラウンドに行っても停止しない ScriptProcessorNode
+  // 48000Hz / 1024 = 約47FPS でオーディオハードウェアスレッドから安定呼び出し
+  scriptProcessor = ctx.createScriptProcessor(1024, 1, 1);
+
+  dummyGain = ctx.createGain();
+  dummyGain.gain.value = 0.0; // ミュートで destination へ（データ供給フローの維持）
+
+  source.connect(analyser);
+  analyser.connect(scriptProcessor);
+  scriptProcessor.connect(dummyGain);
+  dummyGain.connect(ctx.destination);
+
+  const binCount = analyser.frequencyBinCount; // 256
+  const freqBytes = new Uint8Array(binCount);
+  const smoothedBands = new Float32Array(N_BANDS);
+
+  // この onaudioprocess は、タブがバックグラウンドや他アプリ表示中でも絶対に止まらない！
+  scriptProcessor.onaudioprocess = () => {
+    if (!analyser) return;
+
+    analyser.getByteFrequencyData(freqBytes);
+    const bands = new Float32Array(N_BANDS);
+    let maxByte = 0;
+
+    for (let i = 0; i < N_BANDS; i++) {
+      const startBin = Math.floor(Math.pow(i / N_BANDS, 1.5) * binCount * 0.85);
+      let endBin = Math.ceil(Math.pow((i + 1) / N_BANDS, 1.5) * binCount * 0.85);
+      if (endBin <= startBin) endBin = startBin + 1;
+      if (endBin > binCount) endBin = binCount;
+
+      let binSum = 0;
+      let count = 0;
+      for (let j = startBin; j < endBin; j++) {
+        binSum += freqBytes[j];
+        count++;
+      }
+
+      const avgByte = count > 0 ? (binSum / count) : 0;
+      if (avgByte > maxByte) maxByte = avgByte;
+
+      const norm = avgByte / 255.0;
+      const boost = 1.0 + (i / N_BANDS) * 2.5;
+      let val = norm * 8.0 * boost * gain;
+      val = Math.max(0.0, Math.min(8.0, val));
+
+      if (val > smoothedBands[i]) {
+        smoothedBands[i] = smoothedBands[i] * 0.3 + val * 0.7;
+      } else {
+        smoothedBands[i] = smoothedBands[i] * 0.8 + val * 0.2;
+      }
+      bands[i] = smoothedBands[i];
+    }
+
+    latestBands = bands;
+
+    // WebSocket 送信 (バックグラウンドでも毎秒47回確実に送信！)
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(bands.buffer);
+      framesSent++;
+      const now = performance.now();
+      if (now - lastFpsTime >= 1000) {
+        sendFpsText.textContent = `${framesSent} FPS`;
+        framesSent = 0;
+        lastFpsTime = now;
+      }
+    }
+
+    // VUメーター更新 (DOM操作)
+    const volumePercent = Math.min(100, Math.round((maxByte / 255.0) * 100 * gain));
+    meterFill.style.width = volumePercent + '%';
+    meterText.textContent = volumePercent + '%';
+  };
+
+  // 画面描画用ループ (タブが見えている時だけ動く)
+  function renderLoop() {
+    drawVisualizer(latestBands);
+    animId = requestAnimationFrame(renderLoop);
+  }
+  renderLoop();
+}
+
+let isTestToneRunning = false;
+let testPhase = 0;
+
+function toggleTestTone() {
+  if (isTestToneRunning) {
+    stopCapture();
+    return;
+  }
+
+  connectWebSocket().then(ok => {
+    if (!ok) {
+      infoBox.innerHTML = '<span style="color:#ef4444;">⚠️ main.py と接続できませんでした。</span>';
+      return;
+    }
+    stopCapture();
+    isTestToneRunning = true;
+    setUIActive(true);
+    infoBox.innerHTML = '<span style="color:#c084fc; font-weight: bold;">🎵 テスト信号送信中（バックグラウンドでも動作）</span>';
+
+    function sendTestTick() {
+      testPhase += 0.15;
       const bands = new Float32Array(N_BANDS);
-      const binCount = analyser.frequencyBinCount;
       for (let i = 0; i < N_BANDS; i++) {
-        const startBin = Math.floor(Math.pow(i / N_BANDS, 1.5) * binCount * 0.5);
-        const endBin = Math.floor(Math.pow((i + 1) / N_BANDS, 1.5) * binCount * 0.5);
-        let sum = 0; let count = 0;
-        for (let j = startBin; j <= endBin && j < binCount; j++) {
-          const db = freqData[j]; const linear = Math.pow(10, db / 20);
-          sum += linear; count++;
-        }
-        if (count > 0) {
-          const avg = sum / count;
-          const boost = 1.0 + (i / N_BANDS) * 5.0;
-          let val = Math.min(8.0, Math.log10(1.0 + avg * 500.0 * boost) * 8.0);
-          
-          // ハードウェア側のスキャンによる「上が光って下が消える」ティアリング現象を防ぐため、
-          // 落下を滑らかにする(Decay)処理を追加
-          if (val > smoothedBands[i]) {
-            smoothedBands[i] = smoothedBands[i] * 0.4 + val * 0.6; // Attack
-          } else {
-            smoothedBands[i] = smoothedBands[i] * 0.8 + val * 0.2; // Decay
-          }
-          bands[i] = smoothedBands[i];
+        const x = (i % 8);
+        const y = Math.floor(i / 8) % 8;
+        const dist = Math.sqrt((x - 3.5)**2 + (y - 3.5)**2);
+        const wave = Math.sin(dist * 0.8 - testPhase);
+        const val = Math.max(0.0, Math.min(8.0, (wave + 1.0) * 3.8 * gain));
+        bands[i] = val;
+      }
+
+      latestBands = bands;
+      meterFill.style.width = '75%';
+      meterText.textContent = '75%';
+
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(bands.buffer);
+        framesSent++;
+        const now = performance.now();
+        if (now - lastFpsTime >= 1000) {
+          sendFpsText.textContent = `${framesSent} FPS`;
+          framesSent = 0;
+          lastFpsTime = now;
         }
       }
-      if (ws && ws.readyState === WebSocket.OPEN) { ws.send(bands.buffer); }
-      drawVisualizer(bands);
-      animId = requestAnimationFrame(sendFFT);
     }
-    sendFFT();
-    setStatus('✅ 音声キャプチャ中 - LEDキューブにデータを送信しています');
-    audioTracks[0].onended = () => { setStatus('キャプチャが終了しました', true); cancelAnimationFrame(animId); btn.disabled = false; };
-  } catch (err) { setStatus(`エラー: ${err.message}`, true); btn.disabled = false; }
+
+    if (timerWorker) {
+      timerWorker.onmessage = (e) => {
+        if (e.data === 'tick') sendTestTick();
+      };
+      timerWorker.postMessage({ action: 'start', interval: 25 });
+    }
+
+    function renderLoop() {
+      if (!isTestToneRunning) return;
+      drawVisualizer(latestBands);
+      animId = requestAnimationFrame(renderLoop);
+    }
+    renderLoop();
+  });
+}
+
+function stopCapture() {
+  if (animId) {
+    cancelAnimationFrame(animId);
+    animId = null;
+  }
+  if (isTestToneRunning) {
+    isTestToneRunning = false;
+    if (timerWorker) timerWorker.postMessage({ action: 'stop' });
+  }
+  if (scriptProcessor) {
+    scriptProcessor.onaudioprocess = null;
+    try { scriptProcessor.disconnect(); } catch(e) {}
+    scriptProcessor = null;
+  }
+  if (currentStream) {
+    currentStream.getTracks().forEach(t => t.stop());
+    currentStream = null;
+  }
+  setUIActive(false);
+
+  const emptyBands = new Float32Array(N_BANDS);
+  latestBands = emptyBands;
+  drawVisualizer(emptyBands);
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(emptyBands.buffer);
+  }
+  sendFpsText.textContent = '0 FPS';
 }
 
 function drawVisualizer(bands) {
   const canvas = document.getElementById('visualizer');
   const ctx = canvas.getContext('2d');
-  const w = canvas.width; const h = canvas.height;
-  ctx.fillStyle = '#181c2a'; ctx.fillRect(0, 0, w, h);
-  const barW = (w / N_BANDS) * 0.75; const gap = (w / N_BANDS) * 0.25;
+  const w = canvas.width;
+  const h = canvas.height;
+
+  ctx.fillStyle = '#0d121f';
+  ctx.fillRect(0, 0, w, h);
+
+  const barW = (w / N_BANDS) * 0.75;
+  const gap = (w / N_BANDS) * 0.25;
+
   for (let i = 0; i < N_BANDS; i++) {
-    const barH = (bands[i] / 8.0) * h; const x = i * (barW + gap); const y = h - barH;
-    ctx.fillStyle = `hsl(${220 + i * 2}, 70%, ${60 + bands[i] * 5}%)`;
-    ctx.fillRect(x, y, barW, barH);
+    const barH = (bands[i] / 8.0) * (h - 10);
+    const x = i * (barW + gap);
+    const y = h - barH;
+
+    const hue = 210 + (i / N_BANDS) * 80;
+    const lightness = Math.min(85, 45 + bands[i] * 5);
+    ctx.fillStyle = `hsl(${hue}, 90%, ${lightness}%)`;
+    ctx.fillRect(x, y, barW, Math.max(2, barH));
   }
 }
+
+drawVisualizer(new Float32Array(N_BANDS));
 </script>
 </body>
 </html>

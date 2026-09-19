@@ -6,11 +6,17 @@ from cobs import cobs
 
 def get_serial_port():
     ports = serial.tools.list_ports.comports()
+    candidates = []
     for port in ports:
         desc = port.description.lower()
         dev = port.device.lower()
-        if 'usb' in dev or 'usb' in desc or 'stlink' in desc or 'arduino' in desc:
-            return port.device
+        if any(k in dev or k in desc for k in ('usb', 'stlink', 'arduino', 'ch340', 'ftdi', 'cp210', 'uart')):
+            candidates.append(port.device)
+    for p in candidates:
+        if 'cu.' in p:
+            return p
+    if candidates:
+        return candidates[0]
     return None
 
 def main():

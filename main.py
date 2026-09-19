@@ -12,6 +12,9 @@ from cobs import cobs
 import tempfile
 import threading
 
+# Base Directory (Ensures relative paths work regardless of where python is executed from)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 # Configuration
 N_BANDS = 80
 FPS = 60
@@ -24,12 +27,17 @@ app_running = True
 current_time_sec_global = 0.0
 is_dragging_seek_global = False
 live_status_message = ""  # Status message for the live mode UI
+live_recv_fps = 0
+live_max_level = 0.0
+live_serial_sent_count = 0
+live_port_name = "未接続"
 
 def get_playlist():
     extensions = ('*.mp3', '*.mp4', '*.wav', '*.m4a', '*.ogg')
     files = []
+    sounds_dir = os.path.join(BASE_DIR, "sounds")
     for ext in extensions:
-        files.extend(glob.glob(os.path.join("sounds", ext)))
+        files.extend(glob.glob(os.path.join(sounds_dir, ext)))
     # Sort files so the dropdown menu looks organized
     files.sort(key=lambda x: os.path.basename(x).lower())
     return files
@@ -45,7 +53,7 @@ def generate_spectrum_matrix(fft_data):
     return matrix
 
 def load_fonts():
-    font_path = "fonts/NotoSansJP-Regular.otf"
+    font_path = os.path.join(BASE_DIR, "fonts", "NotoSansJP-Regular.otf")
     try:
         if os.path.exists(font_path):
             title_font = pygame.font.Font(font_path, 72)
@@ -63,6 +71,34 @@ def load_fonts():
     return title_font, ui_font, hint_font
 
 
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import urllib.parse
+import subprocess
+
+class CaptureHTTPHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=BASE_DIR, **kwargs)
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path in ('/', '/index.html'):
+            self.path = '/capture.html'
+        return super().do_GET()
+
+    def log_message(self, format, *args):
+        # ターミナル出力を静かにする
+        pass
+
+http_server_instance = None
+
+def start_http_server(port=8766):
+    global http_server_instance
+    try:
+        http_server_instance = ThreadingHTTPServer(("127.0.0.1", port), CaptureHTTPHandler)
+        http_server_instance.serve_forever()
+    except Exception as e:
+        print(f"HTTP Server note: {e}")
+
 def background_worker(ser, mode_type, audio_data=None, sample_rate=44100):
     global fft_smoothed, app_running, current_time_sec_global, is_dragging_seek_global, live_status_message
     
@@ -70,6 +106,10 @@ def background_worker(ser, mode_type, audio_data=None, sample_rate=44100):
         import asyncio
         import websockets
         import webbrowser
+        
+        # Start HTTP Server in background thread if not already running
+        http_thread = threading.Thread(target=start_http_server, args=(8766,), daemon=True)
+        http_thread.start()
         
         live_status_message = "ブラウザでキャプチャページを開いています..."
         
@@ -81,8 +121,10 @@ def background_worker(ser, mode_type, audio_data=None, sample_rate=44100):
             
             async def handler(websocket):
                 nonlocal last_send_time
-                global live_status_message
-                live_status_message = "ブラウザと接続しました！音声を送信中..."
+                global live_status_message, live_recv_fps, live_max_level, live_serial_sent_count
+                live_status_message = "ブラウザと接続完了！音声を受信中..."
+                frame_count = 0
+                last_fps_check = time.time()
                 try:
                     async for message in websocket:
                         if not app_running:
@@ -90,31 +132,51 @@ def background_worker(ser, mode_type, audio_data=None, sample_rate=44100):
                         
                         if len(message) == N_BANDS * 4:
                             bands = np.frombuffer(message, dtype=np.float32)
+                            live_max_level = float(np.max(bands))
+                            frame_count += 1
+                            now = time.time()
+                            if now - last_fps_check >= 1.0:
+                                live_recv_fps = frame_count
+                                frame_count = 0
+                                last_fps_check = now
+
                             with fft_lock:
                                 for i in range(N_BANDS):
                                     fft_smoothed[i] = bands[i]
                             
-                            current_time = time.time()
-                            # 120Hzディスプレイ等からの過剰送信を防ぐため、最大60FPSに制限
-                            if current_time - last_send_time >= 1.0 / 60.0:
-                                last_send_time = current_time
-                                matrix = generate_spectrum_matrix(fft_smoothed)
+                            # 60FPS に制限してシリアル送信
+                            if now - last_send_time >= 1.0 / 60.0:
+                                last_send_time = now
+                                with fft_lock:
+                                    current_fft = np.copy(fft_smoothed)
+                                matrix = generate_spectrum_matrix(current_fft)
                                 if ser and ser.is_open:
                                     try:
                                         ser.write(cobs.encode(matrix) + b'\x00')
-                                    except serial.SerialTimeoutException:
+                                        live_serial_sent_count += 1
+                                    except Exception:
                                         pass
                 except Exception as e:
                     pass
                 finally:
+                    with fft_lock:
+                        fft_smoothed.fill(0)
+                    live_recv_fps = 0
+                    live_max_level = 0.0
                     live_status_message = "ブラウザとの接続が切れました。"
 
             async def main_loop():
                 # Start websocket server
                 async with websockets.serve(handler, "127.0.0.1", 8765):
-                    # Open the capture HTML page
-                    capture_page = os.path.abspath("capture.html")
-                    webbrowser.open(f"file://{capture_page}")
+                    capture_url = "http://127.0.0.1:8766/"
+                    print(f"Opening capture page: {capture_url}")
+                    try:
+                        webbrowser.open(capture_url)
+                    except Exception:
+                        try:
+                            subprocess.run(["open", capture_url])
+                        except Exception:
+                            pass
                     
                     while app_running:
                         await asyncio.sleep(0.1)
@@ -181,27 +243,39 @@ def show_startup_menu(screen, title_font, ui_font, hint_font):
         clock.tick(60)
 
 
-def main():
-    global app_running, current_time_sec_global, is_dragging_seek_global, fft_smoothed
-    
-    # 1. Connect to Serial Port
+def find_serial_port():
     ports = serial.tools.list_ports.comports()
-    arduino_port = None
+    candidates = []
     for port in ports:
         desc = port.description.lower()
         dev = port.device.lower()
-        if 'usb' in dev or 'usb' in desc or 'stlink' in desc or 'arduino' in desc:
-            arduino_port = port.device
-            break
+        if any(k in dev or k in desc for k in ('usb', 'stlink', 'arduino', 'ch340', 'ftdi', 'cp210', 'uart')):
+            candidates.append(port.device)
+    # macOS では cu.* を tty.* より優先
+    for p in candidates:
+        if 'cu.' in p:
+            return p
+    if candidates:
+        return candidates[0]
+    return None
+
+def main():
+    global app_running, current_time_sec_global, is_dragging_seek_global, fft_smoothed, live_port_name
+    
+    # 1. Connect to Serial Port
+    arduino_port = find_serial_port()
     
     ser = None
     if arduino_port:
         try:
             ser = serial.Serial(arduino_port, 115200, timeout=1)
+            live_port_name = arduino_port
             print(f"Connected to {arduino_port}")
         except Exception as e:
+            live_port_name = f"接続失敗 ({arduino_port})"
             print(f"Failed to connect to {arduino_port}: {e}")
     else:
+        live_port_name = "未接続 (PC画面のみ)"
         print("No serial device found. Running without LED cube.")
 
     os.environ['SDL_VIDEO_MAC_ALLOW_WORKSPACE_VIRTUAL_RESOLUTION'] = '1'
@@ -246,11 +320,23 @@ def main():
             screen.fill(bg_color)
             
             title_surf = title_font.render("Live Audio (ブラウザキャプチャ)", True, (255, 255, 255))
-            screen.blit(title_surf, (100, 200))
+            screen.blit(title_surf, (100, 130))
             
             status_text = live_status_message if live_status_message else "ブラウザからの接続を待機中..."
-            desc_surf = hint_font.render(status_text, True, (150, 150, 160))
-            screen.blit(desc_surf, (100, 280))
+            status_color = (100, 255, 120) if "接続完了" in status_text else ((255, 120, 120) if "エラー" in status_text or "切断" in status_text or "切れ" in status_text else (150, 150, 160))
+            desc_surf = hint_font.render(f"状態: {status_text}", True, status_color)
+            screen.blit(desc_surf, (100, 205))
+            
+            # リアルタイムテレメトリ表示
+            telemetry_text = f"受信: {live_recv_fps} FPS  |  音量レベル: {live_max_level:.1f} / 8.0  |  キューブ: {live_port_name} (送信数: {live_serial_sent_count})"
+            telemetry_surf = hint_font.render(telemetry_text, True, (220, 230, 255))
+            screen.blit(telemetry_surf, (100, 255))
+
+            url_surf = hint_font.render("ブラウザURL: http://127.0.0.1:8766", True, (100, 180, 255))
+            screen.blit(url_surf, (100, 305))
+            
+            guide_surf = hint_font.render("※ ブラウザで「タブ音声をキャプチャ」または「テスト信号送信」を押してください", True, (170, 175, 190))
+            screen.blit(guide_surf, (100, 355))
             
             # Render visualizer bars
             available_width = cur_width * 0.9

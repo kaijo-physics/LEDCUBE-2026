@@ -12,3 +12,4 @@ __pycache__/
 sounds/*.mp3
 sounds/*.mp4
 sounds/*.webm
+*.log
